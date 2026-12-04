@@ -6,6 +6,7 @@ import com.store.e_commerce_app.dto.TotalRevenueDTO;
 import com.store.e_commerce_app.dto.UpdateOrderStatus;
 import com.store.e_commerce_app.entities.Cart;
 import com.store.e_commerce_app.entities.OrderAddress;
+import com.store.e_commerce_app.entities.Product;
 import com.store.e_commerce_app.entities.ProductOrder;
 import com.store.e_commerce_app.exception.InvalidOrderStatusException;
 import com.store.e_commerce_app.repositories.CartRepositort;
@@ -19,10 +20,14 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Service
@@ -35,9 +40,10 @@ public class ProductOrderService {
     private CartRepositort cartRepositort;
 
     @Autowired
-    private ProductRepository productRepository; // used to update product stock when order delivered
+    private ProductRepository productRepository;
 
     // return list of saved orders so controller can include them in response
+    @Transactional
     public List<ProductOrder> placeOrder(OrderRequest orderRequest) {
 
         List<Cart> cart = cartRepositort.findByUserDltsUserId(orderRequest.getUserId());
@@ -45,10 +51,49 @@ public class ProductOrderService {
             return new ArrayList<>(); // return empty list to indicate nothing saved
         }
 
+        TreeSet<Long> productIds = new TreeSet<>();
+        for (Cart cartItem : cart) {
+            if (cartItem.getProduct() == null) {
+                throw new RuntimeException("Product is out of stock");
+            }
+            productIds.add(cartItem.getProduct().getProductId());
+        }
+
+        Map<Long, Product> lockedProducts = new HashMap<>();
+        for (Long productId : productIds) {
+            Product product = productRepository.findByProductIdForUpdate(productId);
+            if (product == null) {
+                throw new RuntimeException("Product is out of stock");
+            }
+            lockedProducts.put(productId, product);
+        }
+
+        Map<Long, Long> requestedQuantities = new HashMap<>();
+        for (Cart cartItem : cart) {
+            Integer quantity = cartItem.getQuantity();
+            if (quantity == null || quantity <= 0) {
+                throw new RuntimeException("Order quantity must be greater than zero");
+            }
+
+            Product product = lockedProducts.get(cartItem.getProduct().getProductId());
+            Integer stockQuantity = product.getStockQuantity();
+            if (stockQuantity == null || stockQuantity <= 0) {
+                throw new RuntimeException("Product is out of stock");
+            }
+            requestedQuantities.merge(product.getProductId(), quantity.longValue(), Long::sum);
+            cartItem.setProduct(product);
+        }
+
+        for (Map.Entry<Long, Long> request : requestedQuantities.entrySet()) {
+            Integer available = lockedProducts.get(request.getKey()).getStockQuantity();
+            if (available < request.getValue()) {
+                throw new RuntimeException("Insufficient stock. Available: " + available + ", requested: " + request.getValue());
+            }
+        }
+
         List<ProductOrder> savedOrders = new ArrayList<>();
 
         for(Cart cart1 : cart) {
-
             ProductOrder productOrder = new ProductOrder();
             productOrder.setOrderId(UUID.randomUUID().toString());
             productOrder.setOrderDate(new Date());
@@ -97,6 +142,11 @@ public class ProductOrderService {
             //cartRepositort.delete(cart1);
         }
 
+        for (Map.Entry<Long, Long> request : requestedQuantities.entrySet()) {
+            Product product = lockedProducts.get(request.getKey());
+            product.setStockQuantity(Math.toIntExact(product.getStockQuantity().longValue() - request.getValue()));
+            productRepository.save(product);
+        }
 
         return savedOrders;
     }
@@ -120,9 +170,6 @@ public class ProductOrderService {
     public ProductOrder updateOrderStatus(UpdateOrderStatus updateOrderStatus) {
         // Validate status inside service and throw custom exception on invalid
         String status = updateOrderStatus.getStatus();
-        Integer quntity = updateOrderStatus.getQuantity();
-
-        System.out.println("Order Quntity: " + quntity);
         if (status == null || status.isBlank()) {
             throw new InvalidOrderStatusException("Order status is required. Allowed: " + String.join(",", getAllowedStatuses()));
         }
@@ -139,35 +186,8 @@ public class ProductOrderService {
             throw new RuntimeException("Order not found with ID: " + orderId);
         }
 
-        String previousStatus = productOrder.getStatus();
-
-        // If transitioning to DELIVERED from a non-DELIVERED status, decrement stock
-        if (!OrderStatus.DELIVERED.name().equals(previousStatus) && OrderStatus.DELIVERED.name().equals(status)) {
-            reduceStockForDelivery(productOrder, quntity, orderId);
-        }
-
         productOrder.setStatus(status);
         return productOrderRepository.save(productOrder);
-    }
-
-    // Reusable helper to decrement product stock when an order is marked DELIVERED
-    private void reduceStockForDelivery(ProductOrder productOrder, Integer quntity, String orderId) {
-        // determine quantity to deduct: prefer existing order quantity, fallback to update payload
-        Integer orderedQty = productOrder.getQuantity();
-        if (orderedQty == null) orderedQty = quntity != null ? quntity : 0;
-
-        if (orderedQty > 0) {
-            if (productOrder.getProduct() == null) {
-                throw new RuntimeException("Associated product not found for order: " + orderId);
-            }
-            int currentStock = productOrder.getProduct().getStockQuantity();
-            if (currentStock < orderedQty) {
-                throw new RuntimeException("Insufficient stock to mark order as DELIVERED. Current stock: " + currentStock + ", ordered: " + orderedQty);
-            }
-            productOrder.getProduct().setStockQuantity(currentStock - orderedQty);
-            // Persist product change
-            productRepository.save(productOrder.getProduct());
-        }
     }
 
     // helper to return enum names for controller or other callers

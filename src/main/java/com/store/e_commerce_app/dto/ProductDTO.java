@@ -1,6 +1,10 @@
 package com.store.e_commerce_app.dto;
 
 import com.store.e_commerce_app.entities.Product;
+import com.store.e_commerce_app.entities.ProductImage;
+
+import java.util.ArrayList;
+import java.util.List;
 
 public class ProductDTO {
     private Long productId;
@@ -12,8 +16,9 @@ public class ProductDTO {
     private Double productPrice;
     private Integer discount;
     private Double discountPrice;
-    private int stockQuantity;
+    private Integer stockQuantity;
     private String productImageUrl;
+    private List<String> imageUrls = new ArrayList<>();
     private String variantName;
     private String color;
     private String size;
@@ -46,6 +51,10 @@ public class ProductDTO {
         dto.discountPrice = p.getDiscountPrice();
         dto.stockQuantity = p.getStockQuantity();
         dto.productImageUrl = p.getProductImageUrl();
+        dto.imageUrls = p.getAllImageUrls();
+        if (dto.imageUrls.isEmpty() && dto.productImageUrl != null) {
+            dto.imageUrls.add(dto.productImageUrl);
+        }
         dto.variantName = p.getVariantName();
         dto.color = p.getColor();
         dto.size = p.getSize();
@@ -83,10 +92,12 @@ public class ProductDTO {
     public void setDiscount(Integer discount) { this.discount = discount; }
     public Double getDiscountPrice() { return discountPrice; }
     public void setDiscountPrice(Double discountPrice) { this.discountPrice = discountPrice; }
-    public int getStockQuantity() { return stockQuantity; }
-    public void setStockQuantity(int stockQuantity) { this.stockQuantity = stockQuantity; }
+    public Integer getStockQuantity() { return stockQuantity; }
+    public void setStockQuantity(Integer stockQuantity) { this.stockQuantity = stockQuantity; }
     public String getProductImageUrl() { return productImageUrl; }
     public void setProductImageUrl(String productImageUrl) { this.productImageUrl = productImageUrl; }
+    public List<String> getImageUrls() { return imageUrls; }
+    public void setImageUrls(List<String> imageUrls) { this.imageUrls = imageUrls; }
     public String getVariantName() { return variantName; }
     public void setVariantName(String variantName) { this.variantName = variantName; }
     public String getColor() { return color; }
@@ -118,4 +129,3 @@ public class ProductDTO {
     public Boolean getIsSponsored() { return isSponsored; }
     public void setIsSponsored(Boolean isSponsored) { this.isSponsored = isSponsored; }
 }
-

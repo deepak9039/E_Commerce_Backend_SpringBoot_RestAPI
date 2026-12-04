@@ -74,6 +74,15 @@ public class CartService {
         if (cart == null) {
             throw new RuntimeException("Cart item not found");
         }
+
+        Product product = productRepository.findByProductId(request.getProductId());
+        if (product == null) {
+            throw new RuntimeException("Product not found");
+        }
+        if (cart.getQuantity() >= product.getStockQuantity()) {
+            throw new RuntimeException("Cannot increase quantity. Stock limit reached.");
+        }
+
         int newQuantity = cart.getQuantity() + 1;
 
         cart.setQuantity(newQuantity);
@@ -91,6 +100,10 @@ public class CartService {
                 );
         if (cart == null) {
             throw new RuntimeException("Cart item not found");
+        }
+        Product product = productRepository.findByProductId(request.getProductId());
+        if (product == null) {
+            throw new RuntimeException("Product not found");
         }
         int newQuantity = cart.getQuantity() -1;
 

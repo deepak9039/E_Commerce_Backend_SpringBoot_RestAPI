@@ -1,14 +1,17 @@
 package com.store.e_commerce_app.controllers;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.store.e_commerce_app.config.CustomUser;
+import com.store.e_commerce_app.dto.PageRequest;
+import com.store.e_commerce_app.entities.Product;
 import com.store.e_commerce_app.entities.Review;
+import com.store.e_commerce_app.service.ProductService;
 import com.store.e_commerce_app.service.ReviewService;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -20,7 +23,6 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 @CrossOrigin(origins = "http://localhost:5174")
 @RestController
@@ -29,6 +31,9 @@ public class ReviewController {
 
     @Autowired
     private ReviewService reviewService;
+
+    @Autowired
+    private ProductService productService;
 
     @Value("${app.upload.review.dir:src/main/resources/static/review_img}")
     private String reviewUploadDir;
@@ -47,6 +52,10 @@ public class ReviewController {
             // Create directory if not exists
             Path uploadPath = Paths.get(reviewUploadDir).toAbsolutePath().normalize();
             Files.createDirectories(uploadPath);
+
+            if (review.getIsPublished() == null) {
+                review.setIsPublished(false);
+            }
 
             if (image != null && !image.isEmpty()) {
 
@@ -96,6 +105,10 @@ public class ReviewController {
         ResponseEntity<?> validation = validateReviewRequest(review);
         if (validation != null) return validation;
 
+        if (review.getIsPublished() == null) {
+            review.setIsPublished(false);
+        }
+
         if (review.getImageUrl() == null || review.getImageUrl().isBlank()) {
             review.setImageUrl("default.png");
         }
@@ -121,6 +134,78 @@ public class ReviewController {
                 Map.of(
                         "message", "Success",
                         "reviews", reviews
+                )
+        );
+    }
+
+    @PostMapping("/owners/{ownerId}/products/reviews")
+    public ResponseEntity<?> getOwnerReviews(@RequestBody PageRequest pageRequest, @PathVariable Long ownerId, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof CustomUser)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                    "status", "Failed",
+                    "message", "Unauthorized"
+            ));
+        }
+
+        CustomUser customUser = (CustomUser) authentication.getPrincipal();
+        if (!customUser.getUserId().equals(ownerId)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "status", "Failed",
+                    "message", "You can only view your own product reviews"
+            ));
+        }
+
+        var reviews = reviewService.getReviewsForOwner(ownerId, pageRequest.getPage(), pageRequest.getPageSize());
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message", "Success",
+                        "reviews", reviews.getContent(),
+                        "page", reviews.getNumber(),
+                        "pageSize", reviews.getSize(),
+                        "totalPages", reviews.getTotalPages(),
+                        "totalElements", reviews.getTotalElements()
+                )
+        );
+    }
+
+    @PostMapping("/getAllReviews")
+    public ResponseEntity<?> getAllReviews(@RequestBody PageRequest pageRequest) {
+        if (pageRequest.getPage() < 0 || pageRequest.getPageSize() <= 0) {
+            return ResponseEntity.badRequest().body("Invalid page number or size");
+        }
+        var reviews = reviewService.getAllReviews(pageRequest.getPage(), pageRequest.getPageSize());
+        return ResponseEntity.ok(
+                Map.of(
+                        "message", "Success",
+                        "reviews", reviews.getContent(),
+                        "page", reviews.getNumber(),
+                        "pageSize", reviews.getSize(),
+                        "totalPages", reviews.getTotalPages(),
+                        "totalElements", reviews.getTotalElements()
+                )
+        );
+    }
+
+    // IsPublished toggle endpoint for admin
+    @PostMapping("/reviewPublished")
+    public ResponseEntity<?> publishReview(@RequestBody Review review) {
+        return ResponseEntity.ok(
+                Map.of(
+                        "status", "success",
+                        "message", "Review published successfully",
+                        "review", reviewService.updateReview(review)
+                )
+        );
+    }
+
+    @PostMapping("/reviewUnpublished")
+    public ResponseEntity<?> unpublishReview(@RequestBody Review review) {
+        return ResponseEntity.ok(
+                Map.of(
+                        "status", "success",
+                        "message", "Review unpublished successfully",
+                        "review", reviewService.reviewUnpublish(review)
                 )
         );
     }

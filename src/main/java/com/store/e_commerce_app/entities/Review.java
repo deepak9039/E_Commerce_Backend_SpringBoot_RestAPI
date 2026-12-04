@@ -27,6 +27,9 @@ public class Review {
 
     private String imageUrl; // filename stored
 
+    @Column(name = "is_published", nullable = false, columnDefinition = "BOOLEAN DEFAULT FALSE")
+    private Boolean isPublished = false;
+
     @Temporal(TemporalType.TIMESTAMP)
     private Date createdAt;
 
@@ -86,6 +89,14 @@ public class Review {
 
     public void setImageUrl(String imageUrl) {
         this.imageUrl = imageUrl;
+    }
+
+    public Boolean getIsPublished() {
+        return isPublished != null ? isPublished : false;
+    }
+
+    public void setIsPublished(Boolean isPublished) {
+        this.isPublished = isPublished != null ? isPublished : false;
     }
 
     public Date getCreatedAt() {

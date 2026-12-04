@@ -4,6 +4,7 @@ import com.store.e_commerce_app.config.CustomUser;
 import com.store.e_commerce_app.dto.*;
 import com.store.e_commerce_app.entities.Category;
 import com.store.e_commerce_app.entities.Product;
+import com.store.e_commerce_app.entities.ProductImage;
 import com.store.e_commerce_app.entities.ProductOrder;
 import com.store.e_commerce_app.entities.UserDlts;
 import com.store.e_commerce_app.repositories.ProductOrderRepository;
@@ -22,9 +23,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.http.MediaType;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -32,8 +36,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import org.springframework.util.StringUtils;
-import java.util.List;
-import java.util.stream.Collectors;
 
 @CrossOrigin(origins = "http://localhost:5174")
 @RestController
@@ -64,6 +66,75 @@ public class AdminController {
 
     @Value("${app.upload.product:src/main/resources/static/product_img}")
     private String uploadProductDir;
+
+    private static final int MIN_PRODUCT_IMAGES = 1;
+    private static final int MAX_PRODUCT_IMAGES = 5;
+    private static final long MAX_FILE_SIZE_BYTES = 10L * 1024L * 1024L;
+    private static final Set<String> ALLOWED_IMAGE_TYPES = Set.of("image/jpeg", "image/png", "image/webp");
+
+    private List<MultipartFile> normalizeProductImages(MultipartFile singleImage, List<MultipartFile> images) {
+        List<MultipartFile> allImages = new ArrayList<>();
+        if (singleImage != null && !singleImage.isEmpty()) {
+            allImages.add(singleImage);
+        }
+        if (images != null && !images.isEmpty()) {
+            for (MultipartFile image : images) {
+                if (image != null && !image.isEmpty()) {
+                    allImages.add(image);
+                }
+            }
+        }
+        return allImages;
+    }
+
+    private void validateProductImage(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Image file is empty.");
+        }
+        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
+            throw new IllegalArgumentException("Each image must be 10MB or smaller.");
+        }
+        String contentType = file.getContentType();
+        String originalName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase();
+        boolean allowedByMime = contentType != null && ALLOWED_IMAGE_TYPES.contains(contentType.toLowerCase());
+        boolean allowedByExtension = originalName.endsWith(".jpg") || originalName.endsWith(".jpeg") || originalName.endsWith(".png") || originalName.endsWith(".webp");
+        if (!allowedByMime && !allowedByExtension) {
+            throw new IllegalArgumentException("Only JPG, JPEG, PNG, and WEBP image files are allowed.");
+        }
+    }
+
+    private String saveProductImageFile(MultipartFile file) throws IOException {
+        validateProductImage(file);
+        Path uploadPath = Paths.get(uploadProductDir).toAbsolutePath().normalize();
+        Files.createDirectories(uploadPath);
+        String originalName = StringUtils.cleanPath(file.getOriginalFilename());
+        String fileName = System.currentTimeMillis() + "_" + originalName;
+        Path target = uploadPath.resolve(fileName);
+        Files.copy(file.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
+        return fileName;
+    }
+
+    private Product attachProductImages(Product product, List<String> imageUrls) {
+        if (product == null) {
+            return product;
+        }
+        if (product.getImages() == null) {
+            product.setImages(new ArrayList<>());
+        }
+        product.getImages().clear();
+        for (int i = 0; i < imageUrls.size(); i++) {
+            ProductImage productImage = new ProductImage();
+            productImage.setProduct(product);
+            productImage.setImageUrl(imageUrls.get(i));
+            productImage.setDisplayOrder(i);
+            productImage.setIsPrimary(i == 0);
+            product.getImages().add(productImage);
+        }
+        if (!imageUrls.isEmpty()) {
+            product.setProductImageUrl(imageUrls.get(0));
+        }
+        return product;
+    }
 
     // Category Urls
     // Accept multipart/form-data: a JSON part named "category" and optional file part named "image"
@@ -171,24 +242,32 @@ public class AdminController {
     public ResponseEntity<?> createProduct(
             @RequestPart("product") Product product,
             @RequestPart(value = "image", required = false) MultipartFile image,
+            @RequestPart(value = "images", required = false) List<MultipartFile> images,
             Authentication authentication) throws IOException {
 
-        // Create product upload directory under resources/static/product_img
-        Path uploadPath = Paths.get(uploadProductDir).toAbsolutePath().normalize();
-        Files.createDirectories(uploadPath);
+        List<MultipartFile> allUploadedImages = normalizeProductImages(image, images);
 
-        if (image != null && !image.isEmpty()) {
-            String original = StringUtils.cleanPath(image.getOriginalFilename());
-            String filename = System.currentTimeMillis() + "_" + original;
-            Path target = uploadPath.resolve(filename);
-            Files.copy(image.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
-            // store only filename in DB
-            product.setProductImageUrl(filename);
-        } else {
-            String imageUrl = (product.getProductImageUrl() != null && !product.getProductImageUrl().isBlank())
-                    ? product.getProductImageUrl() : "default.png";
-            product.setProductImageUrl(imageUrl);
+        if (allUploadedImages.size() < MIN_PRODUCT_IMAGES) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "Failed",
+                    "message", "At least 1 image is required for each product."
+            ));
         }
+
+        if (allUploadedImages.size() > MAX_PRODUCT_IMAGES) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "Failed",
+                    "message", "You can upload maximum 5 images per product."
+            ));
+        }
+
+        List<String> savedImageUrls = new ArrayList<>();
+        for (MultipartFile uploadedImage : allUploadedImages) {
+            String savedFileName = saveProductImageFile(uploadedImage);
+            savedImageUrls.add(savedFileName);
+        }
+
+        product = attachProductImages(product, savedImageUrls);
 
         // Compute discountPrice for the product on create (use double division to avoid integer truncation)
         if (product.getProductPrice() != null && product.getDiscount() != null) {
@@ -207,18 +286,21 @@ public class AdminController {
             product.setOwner(owner);
         }
 
-         Boolean exists = productService.existsByProductName(product.getProductName());
-         if (exists) {
-             return ResponseEntity.status(HttpStatus.CONFLICT).body("Product name already exists!");
-         }
+        Boolean exists = productService.existsByProductName(product.getProductName());
+        if (exists) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body("Product name already exists!");
+        }
 
-         Product savedProduct = productService.createproduct(product);
-         if (Objects.isNull(savedProduct)) {
-             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Something went wrong!");
-         }
+        Product savedProduct = productService.createproduct(product);
+        if (Objects.isNull(savedProduct)) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Something went wrong!");
+        }
 
-         // Return success message + saved product
-         return ResponseEntity.ok(Map.of("message", "Product created successfully", "product", savedProduct));
+        return ResponseEntity.ok(Map.of(
+                "message", "Product created successfully",
+                "product", savedProduct,
+                "imageUrls", savedProduct.getAllImageUrls()
+        ));
     }
 
     // Return products owned by the authenticated admin (super admin can see all)
@@ -378,44 +460,48 @@ public class AdminController {
     public ResponseEntity<?> updateProduct(
             @RequestPart("product") Product product,
             @RequestPart(value = "image", required = false) MultipartFile image,
+            @RequestPart(value = "images", required = false) List<MultipartFile> images,
             Authentication authentication) throws IOException {
 
-        // Fetch existing product
         Product existing = productService.findByProductId(product.getProductId());
         if (existing == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body("No Product Found With This Product Id.");
         }
 
-        // Create upload directory
-        Path uploadPath = Paths.get(uploadProductDir).toAbsolutePath().normalize();
-        Files.createDirectories(uploadPath);
-
-        // Handle image update
-        if (image != null && !image.isEmpty()) {
-
-            // Delete old image if exists
-            if (existing.getProductImageUrl() != null) {
-                Path oldImgPath = uploadPath.resolve(existing.getProductImageUrl());
-                Files.deleteIfExists(oldImgPath);
+        List<MultipartFile> allUploadedImages = normalizeProductImages(image, images);
+        if (!allUploadedImages.isEmpty()) {
+            if (allUploadedImages.size() > MAX_PRODUCT_IMAGES) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "status", "Failed",
+                        "message", "You can upload maximum 5 images per product."
+                ));
             }
 
-            String originalName = StringUtils.cleanPath(image.getOriginalFilename());
-            String fileName = System.currentTimeMillis() + "_" + originalName;
+            for (MultipartFile uploadedImage : allUploadedImages) {
+                validateProductImage(uploadedImage);
+            }
 
-            Path targetLocation = uploadPath.resolve(fileName);
-            Files.copy(image.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
+            Path uploadPath = Paths.get(uploadProductDir).toAbsolutePath().normalize();
+            Files.createDirectories(uploadPath);
+            for (String oldImageUrl : existing.getAllImageUrls()) {
+                if (oldImageUrl != null && !oldImageUrl.isBlank()) {
+                    Path oldImgPath = uploadPath.resolve(oldImageUrl);
+                    Files.deleteIfExists(oldImgPath);
+                }
+            }
 
-            product.setProductImageUrl(fileName);
+            List<String> savedImageUrls = new ArrayList<>();
+            for (MultipartFile uploadedImage : allUploadedImages) {
+                savedImageUrls.add(saveProductImageFile(uploadedImage));
+            }
+            product = attachProductImages(product, savedImageUrls);
         } else {
-            // Keep old image if none uploaded
             product.setProductImageUrl(existing.getProductImageUrl());
+            product.setImages(existing.getImages());
         }
 
-        // Keep fields not coming from frontend
-//        product.setCreatedAt(existing.getCreatedAt());  // if you track timestamps
         product.setProductId(existing.getProductId());
 
-        // Compute discountPrice for update: prefer incoming values, fallback to existing
         Double priceToUse = product.getProductPrice() != null ? product.getProductPrice() : existing.getProductPrice();
         Integer discountToUse = product.getDiscount() != null ? product.getDiscount() : existing.getDiscount();
 
@@ -426,13 +512,11 @@ public class AdminController {
             discountPrice = priceToUse - discountAmount;
         }
 
-        // Ensure the product object we save contains the computed discount and discountPrice
         if (product.getDiscount() == null) {
             product.setDiscount(existing.getDiscount());
         }
         product.setDiscountPrice(discountPrice);
 
-        // Set owner based on authenticated user
         if (authentication != null && authentication.getPrincipal() instanceof CustomUser) {
             CustomUser cu = (CustomUser) authentication.getPrincipal();
             Long adminId = cu.getUserId();
@@ -441,9 +525,11 @@ public class AdminController {
         }
 
         Product updated = productService.updateProduct(product);
-
-        // Return success message + updated product
-        return ResponseEntity.ok(Map.of("message", "Success", "product", updated));
+        return ResponseEntity.ok(Map.of(
+                "message", "Success",
+                "product", updated,
+                "imageUrls", updated.getAllImageUrls()
+        ));
     }
 
     @PostMapping("findProductsByCategoryName")

@@ -1,6 +1,10 @@
 package com.store.e_commerce_app.entities;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "Product")
@@ -36,7 +40,7 @@ public class Product {
     private Double discountPrice;
 
     @Column(name = "stockQuantity")
-    private int stockQuantity;
+    private Integer stockQuantity;
 
     @Column(name = "productImageUrl")
     private String productImageUrl;
@@ -85,6 +89,10 @@ public class Product {
 
     @Column(name = "is_sponsored", nullable = false, columnDefinition = "BOOLEAN DEFAULT FALSE")
     private Boolean isSponsored = false;
+
+    @OneToMany(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("displayOrder ASC")
+    private List<ProductImage> images = new ArrayList<>();
 
     // owner admin who created/owns this product
     @ManyToOne
@@ -171,11 +179,11 @@ public class Product {
         this.discountPrice = discountPrice;
     }
 
-    public int getStockQuantity() {
+    public Integer getStockQuantity() {
         return stockQuantity;
     }
 
-    public void setStockQuantity(int stockQuantity) {
+    public void setStockQuantity(Integer stockQuantity) {
         this.stockQuantity = stockQuantity;
     }
 
@@ -307,10 +315,33 @@ public class Product {
         this.isSponsored = isSponsored;
     }
 
+    public List<ProductImage> getImages() {
+        return images;
+    }
+
+    public void setImages(List<ProductImage> images) {
+        this.images = images;
+    }
+
+    public List<String> getAllImageUrls() {
+        List<String> urls = new ArrayList<>();
+        if (this.productImageUrl != null && !this.productImageUrl.isBlank()) {
+            urls.add(this.productImageUrl);
+        }
+        if (this.images != null) {
+            for (ProductImage image : this.images) {
+                if (image != null && image.getImageUrl() != null && !image.getImageUrl().isBlank() && !urls.contains(image.getImageUrl())) {
+                    urls.add(image.getImageUrl());
+                }
+            }
+        }
+        return urls;
+    }
+
     public Product() {
     }
 
-    public Product(Long productId, String productName, String productDescription, String brandDetails, String aboutProduct, String categoryName, Double productPrice, Integer discount, Double discountPrice, int stockQuantity, String productImageUrl, String variantName, String color, String size, String material, String style, String weight, String dimensions, String countryOfOrigin, String warranty, String manufacturer, String fabrics, String occasions, String sizeAndFit, String materialAndCare, Boolean isSponsored, UserDlts owner) {
+    public Product(Long productId, String productName, String productDescription, String brandDetails, String aboutProduct, String categoryName, Double productPrice, Integer discount, Double discountPrice, Integer stockQuantity, String productImageUrl, String variantName, String color, String size, String material, String style, String weight, String dimensions, String countryOfOrigin, String warranty, String manufacturer, String fabrics, String occasions, String sizeAndFit, String materialAndCare, Boolean isSponsored, UserDlts owner) {
         this.productId = productId;
         this.productName = productName;
         this.productDescription = productDescription;

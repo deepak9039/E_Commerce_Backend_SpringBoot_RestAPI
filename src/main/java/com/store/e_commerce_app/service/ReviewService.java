@@ -5,6 +5,9 @@ import com.store.e_commerce_app.entities.Review;
 import com.store.e_commerce_app.repositories.ProductOrderRepository;
 import com.store.e_commerce_app.repositories.ReviewRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.util.Date;
@@ -23,6 +26,10 @@ public class ReviewService {
     public Review createReview(Review review) {
         if (review == null || review.getUserDlts() == null || review.getProduct() == null) {
             throw new IllegalArgumentException("Invalid review payload");
+        }
+
+        if (review.getIsPublished() == null) {
+            review.setIsPublished(false);
         }
 
         Long userId = review.getUserDlts().getUserId();
@@ -49,6 +56,50 @@ public class ReviewService {
     }
 
     public List<Review> getReviewsByProductId(Long productId) {
-        return reviewRepository.findByProductProductId(productId);
+        return reviewRepository.findByProductProductIdAndIsPublishedTrue(productId);
     }
+
+    public Page<Review> getReviewsForOwner(Long ownerId, int pageNumber, int pageSize) {
+        Pageable pageable = PageRequest.of(pageNumber, pageSize);
+        return reviewRepository.findByProductOwnerUserIdOrderByCreatedAtDesc(ownerId, pageable);
+    }
+
+    public Page<Review> getAllReviews(int pageNumber, int pageSize) {
+        Pageable pageable = PageRequest.of(pageNumber, pageSize);
+        return reviewRepository.findAll(pageable);
+    }
+
+    public Page<Review> getAllReviewsForAdmin(int pageNumber, int pageSize) {
+        Pageable pageable = PageRequest.of(pageNumber, pageSize);
+        return reviewRepository.findAll(pageable);
+    }
+
+    public Review updateReview(Review review) {
+        if (review == null) {
+            throw new IllegalArgumentException("Invalid review payload");
+        }
+
+        Review existingReview = reviewRepository.findById(review.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Review not found with ID: " + review.getId()));
+
+        // Update fields
+        existingReview.setIsPublished(true);
+
+        return reviewRepository.save(existingReview);
+    }
+
+    public Review reviewUnpublish(Review review) {
+        if (review == null) {
+            throw new IllegalArgumentException("Invalid review payload");
+        }
+
+        Review existingReview = reviewRepository.findById(review.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Review not found with ID: " + review.getId()));
+
+        // Update fields
+        existingReview.setIsPublished(false);
+
+        return reviewRepository.save(existingReview);
+    }
+
 }
